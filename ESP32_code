@@ -1,0 +1,178 @@
+#include <SPI.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_ILI9341.h>
+
+#define TFT_CS   15
+#define TFT_DC   2
+#define TFT_RST  4
+#define TFT_MOSI 23
+#define TFT_MISO 19
+#define TFT_SCLK 18
+
+Adafruit_ILI9341 tft = Adafruit_ILI9341(TFT_CS, TFT_DC, TFT_RST);
+
+const uint8_t BTN_UP_PIN    = 32;
+const uint8_t BTN_DOWN_PIN  = 33;
+const uint8_t BTN_LEFT_PIN  = 25;
+const uint8_t BTN_RIGHT_PIN = 26;
+const uint8_t BTN_OK_PIN    = 27;
+
+const unsigned long DEBOUNCE_MS = 40;
+
+struct ButtonHW {
+  uint8_t pin;
+  bool lastState;
+  bool curState;
+  unsigned long lastChange;
+};
+
+ButtonHW btnsHW[5];
+
+struct UIbtn {
+  int16_t x, y, w, h;
+  uint16_t color;
+  const char *label;
+};
+
+UIbtn uiButtons[] = {
+  {10,  60, 120, 60, ILI9341_GREEN,  "Button A"},
+  {130, 60, 120, 60, ILI9341_RED,    "Button B"},
+  {10,  140,120, 60, ILI9341_YELLOW, "Button C"},
+  {130, 140,120,60, ILI9341_CYAN,    "Calibrate"}
+};
+
+const uint8_t UI_BTN_COUNT = sizeof(uiButtons) / sizeof(uiButtons[0]);
+
+int8_t selectedIndex = 0;
+const uint16_t HIGHLIGHT_COLOR = ILI9341_WHITE;
+
+const int16_t STATUS_X = 10;
+const int16_t STATUS_Y = 320;
+const int16_t STATUS_W = 220;
+const int16_t STATUS_H = 28;
+
+void drawUIButton(const UIbtn &b, bool highlight) {
+  tft.fillRect(b.x, b.y, b.w, b.h, b.color);
+  tft.drawRect(b.x, b.y, b.w, b.h, ILI9341_BLACK);
+  if (highlight) tft.drawRect(b.x - 2, b.y - 2, b.w + 4, b.h + 4, HIGHLIGHT_COLOR);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_BLACK);
+  int16_t tx = b.x + (b.w / 2) - (6 * strlen(b.label));
+  if (tx < b.x + 4) tx = b.x + 4;
+  tft.setCursor(tx, b.y + (b.h / 2) - 8);
+  tft.print(b.label);
+}
+
+void drawAllButtons() {
+  for (uint8_t i = 0; i < UI_BTN_COUNT; ++i) {
+    drawUIButton(uiButtons[i], (i == selectedIndex));
+  }
+}
+
+void updateStatus(const char *txt) {
+  tft.fillRect(STATUS_X, STATUS_Y, STATUS_W, STATUS_H, ILI9341_BLACK);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(STATUS_X, STATUS_Y);
+  tft.print(txt);
+}
+
+void setupButtonsHW() {
+  btnsHW[0] = {BTN_UP_PIN,    HIGH, HIGH, 0};
+  btnsHW[1] = {BTN_DOWN_PIN,  HIGH, HIGH, 0};
+  btnsHW[2] = {BTN_LEFT_PIN,  HIGH, HIGH, 0};
+  btnsHW[3] = {BTN_RIGHT_PIN, HIGH, HIGH, 0};
+  btnsHW[4] = {BTN_OK_PIN,    HIGH, HIGH, 0};
+  for (uint8_t i = 0; i < 5; ++i) pinMode(btnsHW[i].pin, INPUT_PULLUP);
+}
+
+bool readButtonPressed(uint8_t idx) {
+  ButtonHW &b = btnsHW[idx];
+  bool raw = digitalRead(b.pin);
+  unsigned long now = millis();
+  if (raw != b.lastState) b.lastChange = now;
+  if ((now - b.lastChange) > DEBOUNCE_MS) {
+    if (raw != b.curState) {
+      b.curState = raw;
+      if (b.curState == LOW) {
+        b.lastState = raw;
+        return true;
+      }
+    }
+  }
+  b.lastState = raw;
+  return false;
+}
+
+void navLeft() {
+  if (selectedIndex % 2 == 1) selectedIndex -= 1;
+}
+
+void navRight() {
+  if (selectedIndex % 2 == 0 && selectedIndex + 1 < UI_BTN_COUNT) selectedIndex += 1;
+}
+
+void navUp() {
+  if (selectedIndex >= 2) selectedIndex -= 2;
+}
+
+void navDown() {
+  if (selectedIndex + 2 < UI_BTN_COUNT) selectedIndex += 2;
+}
+
+void performAction(uint8_t idx) {
+  if (idx == 0) updateStatus("Activated: A");
+  else if (idx == 1) updateStatus("Activated: B");
+  else if (idx == 2) updateStatus("Activated: C");
+  else if (idx == 3) updateStatus("Calib pressed");
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(10);
+
+  SPI.begin(TFT_SCLK, TFT_MISO, TFT_MOSI);
+  tft.begin();
+  tft.setRotation(0);
+
+  tft.fillScreen(ILI9341_BLACK);
+  tft.setTextSize(2);
+  tft.setTextColor(ILI9341_WHITE);
+  tft.setCursor(10, 10);
+  tft.print("PROTOTYPE");
+
+  setupButtonsHW();
+  drawAllButtons();
+  updateStatus("Status: idle");
+}
+
+void loop() {
+  if (readButtonPressed(0)) {
+    navUp();
+    drawAllButtons();
+  }
+  if (readButtonPressed(1)) {
+    navDown();
+    drawAllButtons();
+  }
+  if (readButtonPressed(2)) {
+    navLeft();
+    drawAllButtons();
+  }
+  if (readButtonPressed(3)) {
+    navRight();
+    drawAllButtons();
+  }
+  if (readButtonPressed(4)) {
+    UIbtn &b = uiButtons[selectedIndex];
+    tft.fillRect(b.x, b.y, b.w, b.h, ILI9341_WHITE);
+    tft.setTextColor(ILI9341_BLACK);
+    tft.setCursor(b.x + 8, b.y + (b.h / 2) - 8);
+    tft.setTextSize(2);
+    tft.print(b.label);
+    delay(150);
+    drawAllButtons();
+    performAction(selectedIndex);
+  }
+  delay(10);
+}
